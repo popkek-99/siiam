@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sports Pose Annotator</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font-family: system-ui, sans-serif; max-width: 1100px; margin: 2rem auto; padding: 0 1rem; }
+    h1 { margin-bottom: .25rem; }
+    p.sub { color: #888; margin-top: 0; }
+    form { margin: 1.2rem 0; display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; }
+    input[type=file], input[type=url] { flex: 1 1 auto; }
+    input[type=number] { width: 110px; }
+    button { padding: .6rem 1.2rem; border: 0; border-radius: 8px; background: #2563eb; color: #fff; cursor: pointer; font-weight: 600; }
+    button:disabled { background: #555; cursor: default; }
+    #status { margin: 1rem 0; }
+    #status.error { color: #dc2626; }
+    .progress { margin: .5rem 0; height: 8px; background: #eee; border-radius: 4px; overflow: hidden; display: none; }
+    .progress > div { height: 100%; width: 0; background: #2563eb; transition: width .1s linear; }
+    #preview { width: 100%; max-width: 640px; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.15);
+               background: #000; display: none; aspect-ratio: 16/9; object-fit: contain; }
+    video { width: 100%; max-width: 860px; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.15); }
+    a.download { display: inline-block; margin-top: .75rem; }
+    .report { margin-top: 1.5rem; }
+    .report h2 { margin-top: 0; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { padding: .5rem .75rem; border-bottom: 1px solid #ddd; text-align: left; font-size: .95rem; }
+    th { background: #f5f5f5; font-weight: 600; }
+    .status-ok { color: #16a34a; font-weight: 600; }
+    .status-warning { color: #d97706; font-weight: 600; }
+    .status-danger { color: #dc2626; font-weight: 700; }
+    .status-missing, .status-info { color: #6b7280; }
+    .approx { color: #9ca3af; font-style: italic; }
+    td.consequence { color: #374151; font-size: .85rem; max-width: 320px; }
+    tr.danger-row td { background: #fee2e2; }
+    tr.warning-row td { background: #fef3c7; }
+    .jumpbar { margin: .75rem 0; display: flex; gap: .5rem; flex-wrap: wrap; }
+    .jumpbar button { background: #16a34a; }
+    .jumpbar button:disabled { background: #999; }
+    .meta { color: #6b7280; font-size: .9rem; }
+    #picker { margin: 1.5rem 0; padding: 1rem; border: 1px solid #ccc; border-radius: 8px; display: none; }
+    #picker h3 { margin-top: 0; }
+    #picker video { max-width: 360px; max-height: 220px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+    .picker-row { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; margin: .5rem 0; }
+    .picker-row input[type=range] { flex: 1 1 240px; min-width: 200px; }
+    #floorWrap { position: relative; margin-top: .75rem; display: inline-block; max-width: 100%; }
+    #floorCanvas { display: block; max-width: 100%; cursor: crosshair; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.15); }
+    #floorHint { color: #6b7280; font-size: .85rem; margin-top: .5rem; }
+    .floor-set { color: #16a34a; font-weight: 600; margin-left: .5rem; font-size: .85rem; }
+    .floor-clear { background: #6b7280; }
+  </style>
+</head>
+<body>
+  <h1>Sports Pose Annotator</h1>
+  <p class="sub">YOLO26 pose + Diffendaffer et al. (2023) pitching biomechanics.</p>
+
+  <form id="form">
+    <input type="file" id="video" name="video" accept="video/*" />
+    <input type="number" step="0.01" min="0.5" max="2.5" placeholder="Pitcher height (m)" id="heightUp" name="pitcher_height" />
+    <button type="button" id="pickFloorUp">Pick floor line</button>
+    <span class="floor-set" id="floorSetUp"></span>
+    <button type="submit" id="btn">Annotate upload</button>
+  </form>
+
+  <form id="ytform">
+    <input type="url" id="yturl" name="url"
+           placeholder="https://www.youtube.com/watch?v=…" pattern="https?://.+" />
+    <input type="number" step="0.01" min="0.5" max="2.5" placeholder="Pitcher height (m)" id="heightYt" />
+    <button type="button" id="pickFloorYt">Pick floor line</button>
+    <span class="floor-set" id="floorSetYt"></span>
+    <button type="submit" id="ytbtn">Annotate YouTube</button>
+  </form>
+
+  <h2 style="margin-top:2rem; font-size:1.1rem;">Analyze one specific frame</h2>
+  <form id="frameForm">
+    <input type="file" id="frameVideo" name="video" accept="video/*,image/*" />
+    <input type="number" step="0.01" min="0" placeholder="t (s)" id="frameT" title="Frame time in seconds (ignored for images)" />
+    <button type="button" id="pickFloorFrame">Pick floor line</button>
+    <span class="floor-set" id="floorSetFrame"></span>
+    <button type="submit" id="frameBtn">Analyze this frame</button>
+  </form>
+
+  <form id="frameYtForm">
+    <input type="url" id="frameYtUrl" placeholder="https://www.youtube.com/watch?v=…" pattern="https?://.+" />
+    <input type="number" step="0.01" min="0" placeholder="t (s)" id="frameYtT" />
+    <button type="button" id="pickFloorFrameYt">Pick floor line</button>
+    <span class="floor-set" id="floorSetFrameYt"></span>
+    <button type="submit" id="frameYtBtn">Analyze this YouTube frame</button>
+  </form>
+
+  <div id="frameStatus" class="meta"></div>
+  <div id="frameResult"></div>
+
+  <section id="picker">
+    <h3>Draw the pavement / floor line</h3>
+    <p class="meta" id="pickerSource"></p>
+    <div class="picker-row" id="scrubRow">
+      <video id="hiddenVideo" muted playsinline controls preload="metadata"
+             style="max-width: 360px; max-height: 220px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.2)"></video>
+      <div style="display:flex; flex-direction:column; gap:.4rem;">
+        <span>Frame time (s): <b id="scrubVal">0.00</b></span>
+        <input type="range" id="frameScrub" min="0" max="2" step="0.05" value="0" />
+        <button type="button" id="captureBtn">Capture this frame</button>
+      </div>
+    </div>
+    <div id="floorWrap">
+      <canvas id="floorCanvas" width="640" height="360"></canvas>
+    </div>
+    <p id="floorHint">For uploads: scrub to a frame where the pavement is clearly visible, click "Capture this frame", then click two points on the image to draw the floor line. For YouTube: the server returns a frame automatically.</p>
+    <div class="picker-row">
+      <button type="button" class="floor-clear" id="clearFloor">Clear line</button>
+      <button type="button" id="doneFloor">Done</button>
+    </div>
+  </section>
+
+  <div id="status"></div>
+  <div class="progress" id="progressBar"><div></div></div>
+  <img id="preview" />
+
+  <div id="result"></div>
+
+<script>
+const form = document.getElementById('form');
+const btn = document.getElementById('btn');
+const ytform = document.getElementById('ytform');
+const ytbtn = document.getElementById('ytbtn');
+const status = document.getElementById('status');
+const result = document.getElementById('result');
+const preview = document.getElementById('preview');
+const progressBar = document.getElementById('progressBar');
+const progressFill = progressBar.querySelector('div');
+
+function setProgress(fraction) {
+  progressBar.style.display = 'block';
+  progressFill.style.width = (fraction * 100).toFixed(1) + '%';
+}
+
+function fmt(v) {
+  if (v === null || v === undefined) return '—';
+  if (typeof v === 'number') return Number.isInteger(v) ? String(v) : v.toFixed(1);
+  return String(v);
+}
+
+function statusClass(s) { return 'status-' + (s || 'missing'); }
+
+function renderReport(a) {
+  if (!a) return '<p class="meta">No analysis produced.</p>';
+  const view = a.view || 'unknown';
+  let html = `<div class="report">
+    <h2>Analysis report</h2>
+    <p class="meta">Detected view: <b>${view}</b>. Reference: Diffendaffer et al. (2023), Sports Health.</p>`;
+
+  // Events
+  const ev = a.events || {};
+  html += '<h3>Events</h3><table><tr><th>Event</th><th>Frame</th><th>Time (s)</th></tr>';
+  for (const k of ['mkh', 'fc', 'mer', 'br']) {
+    const e = ev[k] || {};
+    html += `<tr><td>${k.toUpperCase()}</td><td>${fmt(e.frame)}</td><td>${fmt(e.time)}</td></tr>`;
+  }
+  html += `<tr><td>Lead foot</td><td colspan="2">${ev.lead_foot || '—'}</td></tr>`;
+  html += `<tr><td>Throw wrist</td><td colspan="2">${ev.throw_wrist || '—'}</td></tr>`;
+  html += '</table>';
+
+  // Measurements
+  const ms = a.measurements || {};
+  html += '<h3>Measurements</h3><table><tr><th>Metric</th><th>Value</th><th>Recommended</th><th>Status</th></tr>';
+  const niceName = (s) => s.replace(/_/g, ' ');
+  for (const [name, m] of Object.entries(ms)) {
+    const approx = m.approx ? ' <span class="approx">(approx)</span>' : '';
+    const value = (m.value_torso != null && m.value_pct_height != null)
+      ? `${m.value_pct_height.toFixed(1)} % of height <span class="approx">(torso ${m.value_torso.toFixed(2)}×</span>)`
+      : (m.value != null ? `${fmt(m.value)} ${m.unit || ''}` : '—');
+    html += `<tr>
+      <td>${niceName(name)}${approx}</td>
+      <td>${value}</td>
+      <td>${fmt(m.recommended)}</td>
+      <td class="${statusClass(m.status)}">${(m.status || 'missing').toUpperCase()}</td>
+    </tr>`;
+  }
+  html += '</table>';
+
+  // Notes for approximations
+  const notes = Object.values(ms).map(m => m.note).filter(Boolean);
+  if (notes.length) {
+    html += '<p class="approx">Notes:</p><ul class="approx">';
+    for (const n of new Set(notes)) html += `<li>${n}</li>`;
+    html += '</ul>';
+  }
+  html += '</div>';
+  return html;
+}
+
+function jumpBar(analysis) {
+  const ev = analysis?.events || {};
+  const btns = [
+    ['MKH', ev.mkh?.time],
+    ['FC',  ev.fc?.time],
+    ['MER', ev.mer?.time],
+    ['BR',  ev.br?.time],
+  ].filter(([_, t]) => t != null);
+  if (!btns.length) return '';
+  let html = '<div class="jumpbar">';
+  for (const [label, t] of btns) {
+    html += `<button type="button" data-jump="${t}">Jump to ${label}</button>`;
+  }
+  html += '<button type="button" id="openWin">Open in new window</button></div>';
+  return html;
+}
+
+async function runJob(endpoint, body, busyBtn, startMsg) {
+  busyBtn.disabled = true;
+  status.className = '';
+  status.textContent = startMsg;
+  result.innerHTML = '';
+  preview.style.display = 'none';
+  setProgress(0);
+
+  let maxFrames = 0;
+
+  try {
+    const resp = await fetch(endpoint, { method: 'POST', body });
+    if (!resp.ok) {
+      status.className = 'error';
+      status.textContent = 'Error: HTTP ' + resp.status;
+      busyBtn.disabled = false;
+      return;
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let sep;
+      while ((sep = buffer.indexOf('\n\n')) >= 0) {
+        const evt = buffer.slice(0, sep);
+        buffer = buffer.slice(sep + 2);
+        handleSSE(evt);
+      }
+    }
+    if (buffer) handleSSE(buffer);
+  } catch (err) {
+    status.className = 'error';
+    status.textContent = 'Request failed: ' + err;
+  } finally {
+    busyBtn.disabled = false;
+  }
+}
+
+function handleSSE(raw) {
+  const lines = raw.split('\n');
+  let event = 'message';
+  let data = '';
+  for (const l of lines) {
+    if (l.startsWith('event:')) event = l.slice(6).trim();
+    else if (l.startsWith('data:')) data += l.slice(5).trim();
+  }
+  if (event === 'meta') {
+    const m = JSON.parse(data);
+    maxFrames = m.max_frames || 0;
+    status.textContent = 'Processing ' + m.width + 'x' + m.height + ' @ ' + m.fps.toFixed(1) + ' fps';
+  } else if (event === 'frame') {
+    preview.style.display = 'block';
+    preview.src = 'data:image/jpeg;base64,' + data;
+  } else if (event === 'progress') {
+    const p = JSON.parse(data);
+    if (maxFrames > 0) setProgress(p.frame / maxFrames);
+  } else if (event === 'error') {
+    status.className = 'error';
+    status.textContent = 'Error: ' + data;
+  } else if (event === 'done') {
+    const d = JSON.parse(data);
+    status.textContent = 'Done.';
+    setProgress(1);
+    preview.style.display = 'none';
+    progressBar.style.display = 'none';
+
+    let html = `<video controls autoplay loop muted id="player" src="${d.video_url}"></video>`;
+    html += jumpBar(d.analysis);
+    html += `<p><a class="download" href="${d.video_url}" download>Download annotated video</a></p>`;
+    html += renderReport(d.analysis);
+    result.innerHTML = html;
+
+    attachJump(d, d.analysis);
+    // Auto-open full annotated video in new window.
+    openInWindow(d);
+  }
+}
+
+function attachJump(d, analysis) {
+  if (!analysis) return;
+  document.querySelectorAll('.jumpbar button[data-jump]').forEach(b => {
+    b.onclick = () => {
+      const v = document.getElementById('player');
+      if (v) { v.pause(); v.currentTime = parseFloat(b.dataset.jump); }
+    };
+  });
+  const ow = document.getElementById('openWin');
+  if (ow) ow.onclick = () => openInWindow(d);
+}
+
+function openInWindow(d) {
+  const w = window.open('', '_blank', 'width=1280,height=820');
+  if (!w) {
+    status.className = 'error';
+    status.textContent = 'Popup blocked — click "Open in new window".';
+    return;
+  }
+  const a = d.analysis || {};
+  const ev = a.events || {};
+  const ms = a.measurements || {};
+  const fmtW = (v) => (v === null || v === undefined) ? '—' : (typeof v === 'number' ? v.toFixed(1) : v);
+  let rows = '';
+  for (const [name, m] of Object.entries(ms)) {
+    const val = (m.value_torso != null && m.value_pct_height != null)
+      ? `${m.value_pct_height.toFixed(1)} % of height`
+      : (m.value != null ? `${fmtW(m.value)} ${m.unit || ''}` : '—');
+    rows += `<tr><td>${name.replace(/_/g,' ')}</td><td>${val}</td><td>${fmtW(m.recommended)}</td>
+      <td class="${'status-' + (m.status||'missing')}">${(m.status||'missing').toUpperCase()}</td></tr>`;
+  }
+  let jumpButtons = '';
+  for (const [label, t] of [['MKH', ev.mkh?.time], ['FC', ev.fc?.time], ['MER', ev.mer?.time], ['BR', ev.br?.time]]) {
+    if (t != null) jumpButtons += `<button data-jump="${t}">${label}</button>`;
+  }
+  w.document.write(`<!DOCTYPE html><html><head><title>Annotated video</title>
+    <style>
+      body { margin: 0; background: #111; color: #eee; font-family: system-ui, sans-serif; }
+      .wrap { max-width: 1280px; margin: 0 auto; padding: 1rem; }
+      video { width: 100%; border-radius: 12px; box-shadow: 0 4px 24px rgba(0,0,0,.4); }
+      .panel { margin-top: 1rem; padding: 1rem; background: #1e1e1e; border-radius: 8px; }
+      table { border-collapse: collapse; width: 100%; }
+      th, td { padding: .4rem .6rem; border-bottom: 1px solid #333; text-align: left; }
+      th { background: #2a2a2a; }
+      .status-ok { color: #4ade80; }
+      .status-warning { color: #fbbf24; }
+      .status-danger { color: #f87171; font-weight: 700; }
+      .status-missing, .status-info { color: #9ca3af; }
+      .jumpbar button { margin-right: .5rem; padding: .4rem .8rem; background: #16a34a; color:#fff; border:0; border-radius: 6px; cursor: pointer; }
+    </style></head><body>
+    <div class="wrap">
+      <video id="v" controls autoplay loop muted src="${d.video_url}"></video>
+      <div class="jumpbar">${jumpButtons}</div>
+      <div class="panel">
+        <h3>Detected view: ${a.view || 'unknown'}</h3>
+        <table>
+          <tr><th>Event</th><th>Frame</th><th>Time (s)</th></tr>
+          <tr><td>MKH</td><td>${ev.mkh?.frame ?? '—'}</td><td>${fmtW(ev.mkh?.time)}</td></tr>
+          <tr><td>FC</td><td>${ev.fc?.frame ?? '—'}</td><td>${fmtW(ev.fc?.time)}</td></tr>
+          <tr><td>MER</td><td>${ev.mer?.frame ?? '—'}</td><td>${fmtW(ev.mer?.time)}</td></tr>
+          <tr><td>BR</td><td>${ev.br?.frame ?? '—'}</td><td>${fmtW(ev.br?.time)}</td></tr>
+        </table>
+        <h3>Measurements</h3>
+        <table>
+          <tr><th>Metric</th><th>Value</th><th>Recommended</th><th>Status</th></tr>
+          ${rows}
+        </table>
+      </div>
+    </div>
+    <script>
+      const v = document.getElementById('v');
+      document.querySelectorAll('.jumpbar button[data-jump]').forEach(b => {
+        b.onclick = () => { v.pause(); v.currentTime = parseFloat(b.dataset.jump); };
+      });
+    <\/script>
+  </body></html>`);
+  w.document.close();
+}
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const file = document.getElementById('video').files[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append('video', file);
+  const h = document.getElementById('heightUp').value;
+  if (h) fd.append('pitcher_height', h);
+  if (floorUp) fd.append('floor_line', JSON.stringify(floorUp));
+  await runJob('/predict', fd, btn, 'Running pose detection…');
+});
+
+ytform.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const url = document.getElementById('yturl').value.trim();
+  if (!url) return;
+  const fd = new FormData();
+  fd.append('url', url);
+  const h = document.getElementById('heightYt').value;
+  if (h) fd.append('pitcher_height', h);
+  if (floorYt) fd.append('floor_line', JSON.stringify(floorYt));
+  await runJob('/predict_youtube', fd, ytbtn, 'Downloading from YouTube, then running pose detection…');
+});
+
+// ---------------- Single-frame analysis ----------------
+const frameForm = document.getElementById('frameForm');
+const frameBtn = document.getElementById('frameBtn');
+const frameYtForm = document.getElementById('frameYtForm');
+const frameYtBtn = document.getElementById('frameYtBtn');
+const frameStatus = document.getElementById('frameStatus');
+const frameResult = document.getElementById('frameResult');
+
+function renderMeasurementsOnly(a) {
+  if (!a) return '<p class="meta">No analysis produced.</p>';
+  if (a.error) return `<p class="status-danger">${a.error}</p>`;
+  const ms = a.measurements || {};
+  const niceName = (s) => s.replace(/_/g, ' ');
+  let html = `<p class="meta">Detected view: <b>${a.view || 'unknown'}</b>. Joint angles reported for the most-centered person in this frame.</p>`;
+  html += '<table><tr><th>Metric</th><th>Value</th><th>Recommended</th><th>Status</th></tr>';
+  for (const [name, m] of Object.entries(ms)) {
+    const approx = m.approx ? ' <span class="approx">(approx)</span>' : '';
+    const val = (m.value != null) ? `${fmt(m.value)} ${m.unit || ''}` : '—';
+    html += `<tr>
+      <td>${niceName(name)}${approx}</td>
+      <td>${val}</td>
+      <td>${fmt(m.recommended)}</td>
+      <td class="${statusClass(m.status)}">${(m.status || 'missing').toUpperCase()}</td>
+    </tr>`;
+  }
+  html += '</table>';
+  const notes = Object.values(ms).map(m => m.note).filter(Boolean);
+  if (notes.length) {
+    html += '<p class="approx">Notes:</p><ul class="approx">';
+    for (const n of new Set(notes)) html += `<li>${n}</li>`;
+    html += '</ul>';
+  }
+  return html;
+}
+
+async function runFrameJob(endpoint, body, busyBtn, msg) {
+  busyBtn.disabled = true;
+  frameStatus.textContent = msg;
+  frameResult.innerHTML = '';
+  try {
+    const r = await fetch(endpoint, { method: 'POST', body });
+    const data = await r.json();
+    if (!r.ok) {
+      frameStatus.innerHTML = `<span class="status-danger">Error: ${data.error || r.status}</span>`;
+    } else {
+      frameStatus.textContent = `Done — frame at t=${data.frame_time}s, ${data.width}×${data.height}, ${data.fps.toFixed(1)} fps.`;
+      let html = `<img src="${data.image_url}" style="width:100%;max-width:860px;border-radius:12px;box-shadow:0 4px 16px rgba(0,0,0,.15);margin-bottom:1rem;" />
+                  <p><a class="download" href="${data.image_url}" download>Download annotated frame</a></p>`;
+      html += renderMeasurementsOnly(data.analysis);
+      frameResult.innerHTML = html;
+    }
+  } catch (err) {
+    frameStatus.innerHTML = `<span class="status-danger">Request failed: ${err}</span>`;
+  } finally {
+    busyBtn.disabled = false;
+  }
+}
+
+frameForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const file = document.getElementById('frameVideo').files[0];
+  if (!file) { alert('Pick a video or image file first.'); return; }
+  const fd = new FormData();
+  fd.append('video', file);
+  const t = document.getElementById('frameT').value;
+  fd.append('t_sec', t || '0');
+  if (floorFrame) fd.append('floor_line', JSON.stringify(floorFrame));
+  await runFrameJob('/predict_frame', fd, frameBtn,
+    file.type.startsWith('image/') ? 'Analyzing image…' : `Extracting frame at t=${t||0}s and analyzing…`);
+});
+
+frameYtForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const url = document.getElementById('frameYtUrl').value.trim();
+  if (!url) { alert('Paste a YouTube URL first.'); return; }
+  const t = document.getElementById('frameYtT').value || 0;
+  const fd = new FormData();
+  fd.append('url', url);
+  fd.append('t_sec', t);
+  if (floorFrameYt) fd.append('floor_line', JSON.stringify(floorFrameYt));
+  await runFrameJob('/predict_frame_youtube', fd, frameYtBtn,
+    `Downloading from YouTube and extracting frame at t=${t}s…`);
+});
+
+// Wire floor-line picker buttons for the single-frame forms.
+document.getElementById('pickFloorFrame').addEventListener('click', () => {
+  const file = document.getElementById('frameVideo').files[0];
+  if (!file) { alert('Pick a video or image file first.'); return; }
+  if (file.type.startsWith('image/')) {
+    // Show the image directly on the picker canvas.
+    pickerMode = 'frame-image';
+    pickerTarget = 'frame';
+    pickerSource.textContent = 'Image: ' + file.name + ' — click two points to draw the floor line.';
+    picker.style.display = 'block';
+    document.getElementById('scrubRow').style.display = 'none';
+    hiddenVideo.style.display = 'none';
+    const img = new Image();
+    img.onload = () => {
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      points = [];
+      canvas._img = img;
+      floorHint.textContent = 'Click two points on the image to draw the floor line.';
+    };
+    img.src = URL.createObjectURL(file);
+  } else {
+    // Video: behave like the upload scrub picker, but target = 'frame'.
+    pickerMode = 'upload';
+    pickerTarget = 'frame';
+    pickerSource.textContent = 'Video: ' + file.name + ' — scrub to a clear floor frame, then Capture.';
+    picker.style.display = 'block';
+    document.getElementById('scrubRow').style.display = 'flex';
+    hiddenVideo.style.display = 'inline-block';
+    if (hiddenVideo.src) URL.revokeObjectURL(hiddenVideo.src);
+    hiddenVideo.src = URL.createObjectURL(file);
+    hiddenVideo.load();
+    hiddenVideo.onloadedmetadata = () => {
+      const dur = hiddenVideo.duration || 0;
+      frameScrub.max = dur.toFixed(2);
+      frameScrub.value = Math.min(0.5, dur || 0.5).toFixed(2);
+      scrubVal.textContent = parseFloat(frameScrub.value).toFixed(2);
+      safeSeek(hiddenVideo, parseFloat(frameScrub.value));
+      captureBtn.disabled = false;
+    };
+  }
+});
+document.getElementById('pickFloorFrameYt').addEventListener('click', async () => {
+  const url = document.getElementById('frameYtUrl').value.trim();
+  if (!url) { alert('Paste a YouTube URL first.'); return; }
+  await startYtPickerTo(url, 'frameYt', document.getElementById('frameYtT').value || '1.0');
+});
+
+// ---------------- Floor line picker ----------------
+const picker = document.getElementById('picker');
+const hiddenVideo = document.getElementById('hiddenVideo');
+const canvas = document.getElementById('floorCanvas');
+const ctx = canvas.getContext('2d');
+const frameScrub = document.getElementById('frameScrub');
+const scrubVal = document.getElementById('scrubVal');
+const captureBtn = document.getElementById('captureBtn');
+const clearFloorBtn = document.getElementById('clearFloor');
+const doneFloorBtn = document.getElementById('doneFloor');
+const pickerSource = document.getElementById('pickerSource');
+const floorHint = document.getElementById('floorHint');
+
+let pickerMode = null;        // 'upload' | 'youtube' | 'frame-image' | null
+let pickerTarget = null;      // 'up' | 'yt' | 'frame' | 'frameYt' — which floor variable to update
+let points = [];
+let floorUp = null;
+let floorYt = null;
+let floorFrame = null;
+let floorFrameYt = null;
+
+const FLOOR_STATUS_ID = {
+  up: 'floorSetUp', yt: 'floorSetYt',
+  frame: 'floorSetFrame', frameYt: 'floorSetFrameYt',
+};
+const FLOOR_VAR = {  // live reference holder
+  up: () => floorUp, yt: () => floorYt,
+  frame: () => floorFrame, frameYt: () => floorFrameYt,
+};
+function setFloor(target, val) {
+  if (target === 'up') floorUp = val;
+  else if (target === 'yt') floorYt = val;
+  else if (target === 'frame') floorFrame = val;
+  else if (target === 'frameYt') floorFrameYt = val;
+  const sid = FLOOR_STATUS_ID[target];
+  if (sid) document.getElementById(sid).textContent = val ? '✓ floor line set' : '';
+}
+
+document.getElementById('pickFloorUp').addEventListener('click', () => {
+  const file = document.getElementById('video').files[0];
+  if (!file) { alert('Pick a video file first.'); return; }
+  pickerMode = 'upload'; pickerTarget = 'up';
+  pickerSource.textContent = 'Upload: ' + file.name + ' — scrub to a clear floor frame, then Capture.';
+  picker.style.display = 'block';
+  document.getElementById('scrubRow').style.display = 'flex';
+  hiddenVideo.style.display = 'inline-block';
+  if (hiddenVideo.src) URL.revokeObjectURL(hiddenVideo.src);
+  hiddenVideo.src = URL.createObjectURL(file);
+  hiddenVideo.load();
+  hiddenVideo.onloadedmetadata = () => {
+    const dur = hiddenVideo.duration || 0;
+    frameScrub.max = dur.toFixed(2);
+    frameScrub.value = Math.min(0.5, dur || 0.5).toFixed(2);
+    scrubVal.textContent = parseFloat(frameScrub.value).toFixed(2);
+    safeSeek(hiddenVideo, parseFloat(frameScrub.value));
+    captureBtn.disabled = false;
+  };
+});
+
+document.getElementById('pickFloorYt').addEventListener('click', async () => {
+  const url = document.getElementById('yturl').value.trim();
+  if (!url) { alert('Paste a YouTube URL first.'); return; }
+  await startYtPickerTo(url, 'yt', '1.0');
+});
+
+async function startYtPickerTo(url, target, t_sec) {
+  pickerMode = 'youtube'; pickerTarget = target;
+  pickerSource.textContent = 'YouTube: ' + url + ' — fetching a frame from the server…';
+  picker.style.display = 'block';
+  document.getElementById('scrubRow').style.display = 'none';
+  hiddenVideo.style.display = 'none';
+  const fd = new FormData();
+  fd.append('url', url);
+  fd.append('t_sec', String(t_sec));
+  try {
+    const r = await fetch('/preview_frame', { method: 'POST', body: fd });
+    if (!r.ok) {
+      pickerSource.textContent = 'Failed: ' + await r.text();
+      return;
+    }
+    const blob = await r.blob();
+    const img = new Image();
+    img.onload = () => {
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      points = [];
+      pickerSource.textContent = 'YouTube: ' + url + ' — click two points to draw the floor line.';
+      floorHint.textContent = 'Click two points on the image to draw the floor line.';
+      canvas._img = img;
+    };
+    img.src = URL.createObjectURL(blob);
+  } catch (err) {
+    pickerSource.textContent = 'Error: ' + err;
+  }
+}
+
+frameScrub.addEventListener('input', () => {
+  scrubVal.textContent = parseFloat(frameScrub.value).toFixed(2);
+  if (pickerMode === 'upload' && hiddenVideo.readyState >= 1) {
+    safeSeek(hiddenVideo, parseFloat(frameScrub.value));
+  }
+});
+
+function safeSeek(video, t) {
+  const target = Math.max(0, Math.min(t, (video.duration || t) - 0.01));
+  try { video.currentTime = target + 0.001; } catch (e) {}
+}
+
+captureBtn.addEventListener('click', () => {
+  if (pickerMode !== 'upload') return;
+  if (!hiddenVideo.videoWidth) { floorHint.textContent = 'Video not ready yet — wait a second and retry.'; return; }
+  const doDraw = () => {
+    canvas.width = hiddenVideo.videoWidth;
+    canvas.height = hiddenVideo.videoHeight;
+    ctx.drawImage(hiddenVideo, 0, 0, canvas.width, canvas.height);
+    points = [];
+    canvas._img = null;
+    floorHint.textContent = 'Frame captured. Click two points on the image to draw the floor line.';
+  };
+  if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+    hiddenVideo.requestVideoFrameCallback(() => doDraw());
+  } else {
+    hiddenVideo.onseeked = doDraw;
+    setTimeout(doDraw, 100);
+  }
+  safeSeek(hiddenVideo, parseFloat(frameScrub.value));
+});
+
+canvas.addEventListener('click', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const sx = canvas.width / rect.width;
+  const sy = canvas.height / rect.height;
+  const x = (e.clientX - rect.left) * sx;
+  const y = (e.clientY - rect.top) * sy;
+  points.push([x, y]);
+  if (points.length > 2) points = points.slice(-2);
+  drawOverlay();
+  if (points.length === 2) {
+    floorHint.textContent = `Line: (${points[0][0].toFixed(0)},${points[0][1].toFixed(0)}) → (${points[1][0].toFixed(0)},${points[1][1].toFixed(0)})`;
+    setFloor(pickerTarget, points.slice());
+  } else {
+    floorHint.textContent = `Point ${points.length} of 2 selected. Click one more point.`;
+  }
+});
+
+function drawOverlay() {
+  if (canvas._img) {
+    ctx.drawImage(canvas._img, 0, 0, canvas.width, canvas.height);
+  }
+  if (points.length >= 1) {
+    ctx.fillStyle = 'red';
+    ctx.beginPath(); ctx.arc(points[0][0], points[0][1], 8, 0, 2 * Math.PI); ctx.fill();
+  }
+  if (points.length === 2) {
+    ctx.strokeStyle = 'red'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(points[0][0], points[0][1]); ctx.lineTo(points[1][0], points[1][1]); ctx.stroke();
+    ctx.fillStyle = 'red';
+    ctx.beginPath(); ctx.arc(points[1][0], points[1][1], 8, 0, 2 * Math.PI); ctx.fill();
+  }
+}
+
+clearFloorBtn.addEventListener('click', () => {
+  points = [];
+  setFloor(pickerTarget, null);
+  drawOverlay();
+  floorHint.textContent = 'Cleared. Click two points to draw a new floor line.';
+});
+
+doneFloorBtn.addEventListener('click', () => {
+  picker.style.display = 'none';
+});
+</script>
+</body>
+</html>
